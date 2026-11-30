@@ -125,6 +125,29 @@ class SessionTasks(unittest.TestCase):
             self.assertEqual(session.live("shell", 5), [])
 
 
+    def test_tasks_of_an_ended_subagent_or_an_earlier_process_are_gone(self):
+        with tempfile.TemporaryDirectory() as d:
+            main = os.path.join(d, "sid.jsonl")
+            os.makedirs(os.path.join(d, "sid", "subagents"))
+            sub = os.path.join(d, "sid", "subagents", "agent-a1.jsonl")
+            with open(main, "w") as f:
+                f.write(entry("00:00", use("u1", "Bash", description="old shell", command="sleep 99")) + "\n")
+                f.write(entry("00:01", result("u1", "Command running in background with ID: s0. Output")) + "\n")
+                f.write(entry("05:00", use("u2", "Bash", description="new shell", command="sleep 99")) + "\n")
+                f.write(entry("05:01", result("u2", "Command running in background with ID: s1. Output")) + "\n")
+            with open(sub, "w") as f:
+                f.write(entry("06:00", use("u3", "Bash", description="subagent shell", command="sleep 99")) + "\n")
+                f.write(entry("06:01", result("u3", "Command running in background with ID: s2. Output")) + "\n")
+            # this Claude process started at 10:03, after "old shell" but before the others
+            session = w.Session(main, started=w.epoch("2026-10-14T10:03:00Z"))
+            session.update()
+            self.assertEqual([d for d, _, _ in session.live("shell", 5)], ["new shell", "subagent shell"])
+            with open(main, "a") as f:  # stopping the subagent kills its shells, which never report
+                f.write(entry("07:00", use("u4", "TaskStop", task_id="a1")) + "\n")
+            session.update()
+            self.assertEqual([d for d, _, _ in session.live("shell", 5)], ["new shell"])
+
+
 def queued(ts, tid, status=None, note=""):
     body = f"<task-id>{tid}</task-id>\n" + (f"<status>{status}</status>\n" if status else "") + note
     return json.dumps({"type": "queue-operation", "operation": "enqueue",

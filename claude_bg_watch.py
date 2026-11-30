@@ -406,6 +406,11 @@ class Session:
         for t in self.transcripts.values():
             t.update()
 
+    def _agent_id(self, path):
+        """A subagent transcript's agent id (stopping or finishing it ends its tasks too); None for the main one."""
+        name = os.path.basename(path)
+        return name[len("agent-"):-len(".jsonl")] if path != self.path and name.startswith("agent-") else None
+
     def _ended(self):
         return set().union(*(t.ended for t in self.transcripts.values()))
 
@@ -437,11 +442,13 @@ class Session:
         if n <= 0:
             return []
         ended = self._ended()
+        if kind != "self":  # a task dies with the Claude process that started it; the detached watcher doesn't
+            since = max(since, self.started)
         fired = {}
         for t in self.transcripts.values():
             fired.update(t.fired)
         tasks = sorted((when, desc, fired.get(tid, 0))
-                       for t in self.transcripts.values()
+                       for p, t in self.transcripts.items() if self._agent_id(p) not in ended
                        for tid, (k, desc, when) in t.tasks.items()
                        if k == kind and tid not in ended and when >= since)
         return [(desc, when, last) for when, desc, last in tasks[-n:]]
